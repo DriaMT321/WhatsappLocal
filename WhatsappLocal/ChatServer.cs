@@ -19,11 +19,13 @@
 
         public event Action<byte[]> OnRawData;
         private string _secretKey;
+        private int _maxClients = 0;
 
-        public bool Start(int port, string secretKey)
+        public bool Start(int port, string secretKey, int maxClients = 0)
         {
             try
             {
+                _maxClients = maxClients;
                 _secretKey = secretKey;
                 _listener = new TcpListener(IPAddress.Any, port);
                 _listener.Start();
@@ -49,7 +51,16 @@
                 try
                 {
                     TcpClient client = _listener.AcceptTcpClient();
-                    lock (_lock) _clients.Add(client);
+
+                    lock (_lock) 
+                    {
+                        if (_maxClients > 0 && _clients.Count >= _maxClients)
+                        {
+                            client.Close();
+                            continue;
+                        }
+                        _clients.Add(client);
+                    }
                     OnLog?.Invoke("Nuevo cliente conectado");
 
                     Thread t = new Thread(() => HandleClient(client));
