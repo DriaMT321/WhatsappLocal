@@ -16,7 +16,6 @@
         public event Action<Message> OnMessageReceived;
         public event Action<string> OnLog;
         private bool _running;
-
         public event Action<byte[]> OnRawData;
         private string _secretKey;
         private int _maxClients = 0;
@@ -56,6 +55,25 @@
                     {
                         if (_maxClients > 0 && _clients.Count >= _maxClients)
                         {
+                            var rejectMsg = new Message
+                            {
+                                Sender = "Sistema",
+                                Text = "⚠️ ALERTA: No has podido entrar. Este chat privado ya está ocupado (Límite 1 persona).",
+                                Time = DateTime.Now.ToString("HH:mm"),
+                                Type = "system",
+                                Id = Guid.NewGuid().ToString(),
+                                SenderId = "system"
+                            };
+
+                            string serialized = rejectMsg.Serialize() + "<EOF>";
+                            byte[] data = CryptoHelper.Encrypt(serialized, _secretKey);
+                            try 
+                            { 
+                                client.GetStream().Write(data, 0, data.Length); 
+                                Thread.Sleep(300);
+                            } 
+                            catch { }
+
                             client.Close();
                             continue;
                         }
@@ -67,7 +85,9 @@
                     t.IsBackground = true;
                     t.Start();
                 }
-                catch { break; }
+                catch { 
+                    break; 
+                }
             }
            
         }
@@ -98,7 +118,6 @@
                             Message msg = Message.Deserialize(m);
                             if (msg != null)
                             {
-                                // 🔥 Detectar unión
                                 if (msg.Type == "system" && msg.Text == "__JOIN__")
                                 {
                                     var joinMsg = new Message
@@ -106,7 +125,9 @@
                                         Sender = "Sistema",
                                         Text = $"{msg.Sender} se unió al chat",
                                         Time = DateTime.Now.ToString("HH:mm"),
-                                        Type = "system"
+                                        Type = "system",
+                                        Id = Guid.NewGuid().ToString(),
+                                        SenderId = "system"
                                     };
 
                                     Broadcast(joinMsg);
@@ -120,7 +141,9 @@
                         }
                     }
                 }
-                catch { break; }
+                catch { 
+                    break; 
+                }
             }
 
             lock (_lock) _clients.Remove(client);
@@ -137,8 +160,12 @@
                 foreach (var c in _clients)
                 {
                     if (c == except) continue;
-                    try { c.GetStream().Write(data, 0, data.Length); }
-                    catch { }
+                    
+                    try { 
+                        c.GetStream().Write(data, 0, data.Length); 
+                    }
+                    catch { 
+                    }
                 }
             }
         }
@@ -149,7 +176,7 @@
 
             try
             {
-                _listener?.Stop(); // 🔴 Esto rompe el AcceptTcpClient()
+                _listener?.Stop(); 
             }
             catch { }
         }

@@ -12,6 +12,8 @@
         private string _clientId = Guid.NewGuid().ToString();
         private ChatServer _server;
         private ChatClient _client;
+        private HashSet<string> _shownMessages = new HashSet<string>();
+        private System.Collections.Generic.HashSet<string> _displayedMessages = new System.Collections.Generic.HashSet<string>();
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public bool IsGroupChat { get; set; } = true;
@@ -33,16 +35,13 @@
 
             pnlMessages.SuspendLayout();
             int targetWidth = pnlMessages.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 16;
-            if (targetWidth <= 0) targetWidth = 100; // Safe fallback
-
+            if (targetWidth <= 0) targetWidth = 100; 
             foreach (Control c in pnlMessages.Controls)
             {
                 c.Width = targetWidth;
 
-                // Re-alinear burbujas al nuevo ancho
                 if (c.Controls.Count > 0 && c.Controls[0] is Panel bubble)
                 {
-                    // Determinar si era nuestro mensaje (alineado a la derecha) o entrante (alineado a la izquierda)
                     bool isRight = bubble.Tag != null && bubble.Tag.ToString() == "right";
 
                     if (isRight)
@@ -58,22 +57,25 @@
         {
             if (e.KeyCode == Keys.Enter && !e.Shift)
             {
-                e.SuppressKeyPress = true; // Evitar el sonido "ding"
+                e.SuppressKeyPress = true; 
+                
                 SendMessage();
             }
         }
 
         private void btnSend_Click(object sender, EventArgs e)
         {
-            SendMessage();
+            SendMessage(); 
         }
 
         private void BtnServidor_Click(object sender, EventArgs e)
         {
             _username = txtNombre.Text.Trim();
             string userKey = txtKey.Text.Trim();
+            string ip = txtIP.Text.Trim();
 
             if (string.IsNullOrEmpty(_username)) { MessageBox.Show("Escribe tu nombre."); return; }
+            if (string.IsNullOrEmpty(ip)) { MessageBox.Show("Escribe la IP destino (Incluso para ser servidor debes colocarla o poner 127.0.0.1 para pruebas locales)."); return; }
             if (string.IsNullOrEmpty(userKey)) { MessageBox.Show("Escribe la clave secreta."); return; }
             if (!int.TryParse(txtLocalPort.Text, out int localPort)) { MessageBox.Show("Puerto local inválido."); return; }
             if (!int.TryParse(txtRemotePort.Text, out int remotePort)) { MessageBox.Show("Puerto destino inválido."); return; }
@@ -87,8 +89,14 @@
                 if (this.IsDisposed || !this.IsHandleCreated) return;
                 this.Invoke(new Action(() =>
                 {
-                    if (!this.IsDisposed && msg.Id != _clientId)
-                        AddBubble(msg, false);
+                    if (this.IsDisposed) return;
+
+                    if (msg.SenderId == _clientId) return;
+
+                    if (_shownMessages.Contains(msg.Id)) return;
+                    _shownMessages.Add(msg.Id);
+
+                    AddBubble(msg, false);
                 }));
             };
             _server.OnLog += log =>
@@ -99,38 +107,17 @@
                     if (!this.IsDisposed) lblEstado.Text = "🟢 " + log;
                 }));
             };
-            
+
             int maxClients = IsGroupChat ? 0 : 1;
+
             if (!_server.Start(localPort, key, maxClients))
             {
                 MessageBox.Show($"Error: El puerto local {localPort} ya está en uso. Intenta con otro.", "Error de Puerto", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
-            System.Threading.Thread.Sleep(300);
-            
-            _client = new ChatClient();
-            _client.OnRawData += HandleRawData;
-            _client.OnMessageReceived += msg =>
-            {
-                if (this.IsDisposed || !this.IsHandleCreated) return;
-                this.Invoke(new Action(() =>
-                {
-                    if (!this.IsDisposed && msg.Id != _clientId)
-                        AddBubble(msg, false);
-                }));
-            };
-            _client.OnLog += log => 
-            {
-                if (this.IsDisposed || !this.IsHandleCreated) return;
-                this.Invoke(new Action(() => {
-                    if (!this.IsDisposed) lblEstado.Text = "🟢 " + log; 
-                }));
-            };
-            
-            // Try initial connection
-            _client.Connect(txtIP.Text.Trim(), _username, key, remotePort);
-
+          
             DisableConnectionControls();
+
             string mode = IsGroupChat ? "Grupal" : "Privado (Máx 1 conexión)";
             MessageBox.Show($"Servidor ({mode}) iniciado correctamente en {GetLocalIP()}:{localPort}.");
             lblEstado.Text = $"🟢 Escuchando ({mode}) — {GetLocalIP()}:{localPort}";
@@ -149,16 +136,21 @@
 
             string key = (IsGroupChat ? "GROUP_" : "PRIV_") + userKey;
 
-            // En "Conectar a Destino" actuamos estrictamente como cliente para enviar/recibir por esa conexión Tcp
-            // (No abrimos puerto local de escucha)
-            _client = new ChatClient();
+            _client = new ChatClient(); 
             _client.OnRawData += HandleRawData;
             _client.OnMessageReceived += msg =>
             {
                 if (this.IsDisposed || !this.IsHandleCreated) return;
                 this.Invoke(new Action(() =>
                 {
-                    if (!this.IsDisposed && msg.Id != _clientId) AddBubble(msg, false);
+                    if (msg.Type == "system" && msg.Text.Contains("Límite 1 persona"))
+                    {
+                        MessageBox.Show(msg.Text, "Acceso Denegado ❌", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        _client?.Disconnect();
+                        EnableConnectionControls(); // Permitir intentar de nuevo
+                    }
+
+                    if (!this.IsDisposed && msg.SenderId != _clientId) AddBubble(msg, false);
                 }));
             };
             _client.OnLog += log => 
@@ -191,6 +183,17 @@
             txtKey.Enabled = false;
         }
 
+        private void EnableConnectionControls()
+        {
+            btnServidor.Enabled = true;
+            btnConectar.Enabled = true;
+            txtNombre.Enabled = true;
+            txtIP.Enabled = true;
+            txtLocalPort.Enabled = true;
+            txtRemotePort.Enabled = true;
+            txtKey.Enabled = true;
+        }
+
         private void HandleRawData(byte[] data)
         {
             if (this.IsDisposed || !this.IsHandleCreated) return;
@@ -204,59 +207,31 @@
         {
             if (string.IsNullOrWhiteSpace(txtInput.Text)) return;
 
-            string ip = txtIP.Text.Trim();
-            string userKey = txtKey.Text.Trim();
-            string key = (IsGroupChat ? "GROUP_" : "PRIV_") + userKey;
-
-            int.TryParse(txtRemotePort.Text, out int remotePort);
-
-            // Si no estaba conectado al inicio (porque el destino no estaba encendido), intenta conectar ahora
-            if (_client == null || !_client.Connected)
-            {
-                if (_client == null)
-                {
-                    _client = new ChatClient();
-                    _client.OnRawData += HandleRawData;
-                    _client.OnMessageReceived += m =>
-                    {
-                        if (this.IsDisposed || !this.IsHandleCreated) return;
-                        this.Invoke(new Action(() =>
-                        {
-                            if (!this.IsDisposed && m.Id != _clientId) AddBubble(m, false);
-                        }));
-                    };
-                    _client.OnLog += log => 
-                    {
-                        if (this.IsDisposed || !this.IsHandleCreated) return;
-                        this.Invoke(new Action(() => { if (!this.IsDisposed) lblEstado.Text = "🟢 " + log; }));
-                    };
-                }
-
-                _client.Connect(ip, _username, key, remotePort);
-            }
-
             var msg = new Message
             {
                 Type = "user",
                 Sender = _username,
                 Text = txtInput.Text.Trim(),
                 Time = DateTime.Now.ToString("HH:mm"),
-                Id = _clientId
+                Id = Guid.NewGuid().ToString(),
+                SenderId = _clientId
             };
 
             txtInput.Clear();
-            AddBubble(msg, true);  // mostrar en mi ventana
+
+            // Evita que tu propio mensaje se vuelva a mostrar como duplicado
+            _shownMessages.Add(msg.Id);
+
+            AddBubble(msg, true);
 
             bool sent = false;
-            // Primero intentamos enviar directo por nuestro cliente
+
             if (_client != null && _client.Connected)
             {
                 _client.Send(msg);
                 sent = true;
             }
 
-            // Fallback P2P: Si nuestro cliente no pudo conectar, igual puede que el *otro* se haya conectado a nuestro servidor
-            // En ese caso usamos nuestro _server para enviarlo por el socket inverso que él abrió hacia nosotros
             if (!sent && _server != null)
             {
                 _server.Broadcast(msg);
@@ -265,12 +240,17 @@
 
             if (!sent)
             {
-                MessageBox.Show("No se pudo enviar. Verifica que la otra app esté encendida conectada al mismo puerto.", "Error de conexión");
+                MessageBox.Show("No se pudo enviar. Verifica que la otra app esté encendida y conectada al mismo puerto.", "Error de conexión");
             }
         }
 
         private void AddBubble(Message msg, bool isMe)
         {
+            if (!string.IsNullOrEmpty(msg.Id))
+            {
+                if (_displayedMessages.Contains(msg.Id)) return;
+                _displayedMessages.Add(msg.Id);
+            }
 
             if (msg.Type == "system")
             {
@@ -281,11 +261,10 @@
 
                 Label lblSys = new Label();
                 lblSys.Text = msg.Text;
-                lblSys.ForeColor = Color.Gray;
+                lblSys.ForeColor = Color.Gray; 
                 lblSys.Font = new Font("Segoe UI", 8, FontStyle.Italic);
                 lblSys.AutoSize = true;
 
-                // centrar
                 lblSys.Left = (rowSys.Width - lblSys.Width) / 2;
                 lblSys.Top = 5;
 
@@ -295,28 +274,26 @@
 
                 return;
             }
-            // Wrapper que ocupa todo el ancho del panel
             Panel row = new Panel();
             row.Width = pnlMessages.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 16;
             row.BackColor = Color.Transparent;
             row.Margin = new Padding(0, 2, 0, 2);
 
-            // Burbuja
             Panel bubble = new Panel();
-            bubble.BackColor = isMe ? Color.FromArgb(220, 248, 198) : Color.White;
-            bubble.Padding = new Padding(10, 6, 10, 6);
+            bubble.BackColor = isMe ? Color.FromArgb(220, 248, 198) : Color.White; 
+            bubble.Padding = new Padding(10, 6, 10, 6); 
 
             Label lblSender = new Label();
             lblSender.Text = msg.Sender;
             lblSender.Font = new Font("Segoe UI", 8, FontStyle.Bold);
-            lblSender.ForeColor = Color.FromArgb(7, 94, 84);
+            lblSender.ForeColor = Color.FromArgb(7, 94, 84); 
             lblSender.AutoSize = true;
             lblSender.Location = new Point(10, 5);
 
             Label lblMsg = new Label();
             lblMsg.Text = msg.Text;
             lblMsg.Font = new Font("Segoe UI", 10);
-            lblMsg.MaximumSize = new Size(250, 0);
+            lblMsg.MaximumSize = new Size(250, 0); 
             lblMsg.AutoSize = true;
             lblMsg.Location = new Point(10, 22);
 
@@ -330,14 +307,12 @@
             bubble.Controls.Add(lblMsg);
             bubble.Controls.Add(lblTime);
 
-            // Calcular tamaño de burbuja
             const int leftPadding = 10, rightPadding = 10, bottomPadding = 8;
-            int contentWidth = Math.Max(lblSender.Width, Math.Max(lblMsg.Width, lblTime.Width));
-            int bubbleWidth = Math.Max(80, contentWidth + leftPadding + rightPadding);
+            int contentWidth = Math.Max(lblSender.Width, Math.Max(lblMsg.Width, lblTime.Width)); 
+            int bubbleWidth = Math.Max(80, contentWidth + leftPadding + rightPadding); 
             lblTime.Location = new Point(bubbleWidth - rightPadding - lblTime.Width, lblMsg.Bottom + 4);
             bubble.Size = new Size(bubbleWidth, lblTime.Bottom + bottomPadding);
 
-            // Alinear burbuja dentro del row
             bubble.Top = 0;
             bubble.Left = isMe ? row.Width - bubbleWidth - 10 : 10;
             bubble.Tag = isMe ? "right" : "left";
@@ -347,9 +322,9 @@
 
             pnlMessages.Controls.Add(row);
 
-            // Auto-scroll al último mensaje
             pnlMessages.ScrollControlIntoView(row);
         }
+
         private string GetLocalIP()
         {
             var host = Dns.GetHostEntry(Dns.GetHostName());
@@ -359,6 +334,14 @@
             return "127.0.0.1";
         }
 
+        private bool IsSelfConnection(string ip, int remotePort, int localPort)
+        {
+            if (remotePort != localPort) return false;
+            ip = ip.Trim().ToLower();
+            if (ip == "127.0.0.1" || ip == "localhost" || ip == "::1") return true;
+            if (ip == GetLocalIP()) return true;
+            return false;
+        }
         public void CloseConnections()
         {
             try
@@ -373,7 +356,8 @@
                     _server.Stop();
                 }
             }
-            catch { }
+            catch { 
+            }
         }
     }
 }

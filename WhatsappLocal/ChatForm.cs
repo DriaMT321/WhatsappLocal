@@ -21,7 +21,7 @@
 
         private void AddChatTab(string title, bool isGroup)
         {
-            TabPage page = new TabPage(title);
+            TabPage page = new TabPage(title);            
             ChatRoomControl chatRoom = new ChatRoomControl();
             chatRoom.IsGroupChat = isGroup;
             chatRoom.Dock = DockStyle.Fill;

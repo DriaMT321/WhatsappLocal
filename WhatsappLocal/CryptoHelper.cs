@@ -7,7 +7,7 @@ namespace WhatsAppLocal
 
     public static class CryptoHelper
     {
-        // Deriva una clave de 32 bytes (256 bits) a partir de cualquier string
+
         private static byte[] GetKey(string sharedSecret)
         {
             using (var sha256 = SHA256.Create())
@@ -27,7 +27,6 @@ namespace WhatsAppLocal
 
                 using (MemoryStream ms = new MemoryStream())
                 {
-                    // Guardamos el IV al principio del stream
                     ms.Write(aes.IV, 0, aes.IV.Length);
 
                     using (CryptoStream cs = new CryptoStream(ms, aes.CreateEncryptor(), CryptoStreamMode.Write))
@@ -60,7 +59,6 @@ namespace WhatsAppLocal
                         cs.Write(cipherData, 16, cipherData.Length - 16);
                         cs.FlushFinalBlock();
                     }
-
                     return Encoding.UTF8.GetString(ms.ToArray());
                 }
             }
