@@ -17,16 +17,29 @@
         public event Action<string> OnLog;
         private bool _running;
 
-        public void Start(int port = 9000)
-        {
-            _listener = new TcpListener(IPAddress.Any, port);
-            _listener.Start();
-            OnLog?.Invoke($"Servidor iniciado en puerto {port}");
+        public event Action<byte[]> OnRawData;
+        private string _secretKey;
 
-            Thread t = new Thread(AcceptClients);
-            t.IsBackground = true;
-            t.Start();
-            _running = true;
+        public bool Start(int port, string secretKey)
+        {
+            try
+            {
+                _secretKey = secretKey;
+                _listener = new TcpListener(IPAddress.Any, port);
+                _listener.Start();
+                OnLog?.Invoke($"Escuchando en puerto {port}");
+
+                Thread t = new Thread(AcceptClients);
+                t.IsBackground = true;
+                t.Start();
+                _running = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                OnLog?.Invoke($"Error al iniciar escucha: {ex.Message}");
+                return false;
+            }
         }
 
         private void AcceptClients()
@@ -60,28 +73,40 @@
                     int bytesRead = stream.Read(buffer, 0, buffer.Length);
                     if (bytesRead == 0) break;
 
-                    string raw = Encoding.UTF8.GetString(buffer, 0, bytesRead);
-                    Message msg = Message.Deserialize(raw);
-                    if (msg != null)
+                    byte[] receivedData = new byte[bytesRead];
+                    Array.Copy(buffer, receivedData, bytesRead);
+
+                    OnRawData?.Invoke(receivedData);
+
+                    string raw = CryptoHelper.Decrypt(receivedData, _secretKey);
+                    if (!string.IsNullOrEmpty(raw))
                     {
-                        // 🔥 Detectar unión
-                        if (msg.Type == "system" && msg.Text == "se ha unido al chat")
+                        string[] msgs = raw.Split(new[] { "<EOF>" }, StringSplitOptions.RemoveEmptyEntries);
+                        foreach (var m in msgs)
                         {
-                            var joinMsg = new Message
+                            Message msg = Message.Deserialize(m);
+                            if (msg != null)
                             {
-                                Sender = "Sistema",
-                                Text = $"{msg.Sender} se unió al chat",
-                                Time = DateTime.Now.ToString("HH:mm"),
-                                Type = "system"
-                            };
+                                // 🔥 Detectar unión
+                                if (msg.Type == "system" && msg.Text == "__JOIN__")
+                                {
+                                    var joinMsg = new Message
+                                    {
+                                        Sender = "Sistema",
+                                        Text = $"{msg.Sender} se unió al chat",
+                                        Time = DateTime.Now.ToString("HH:mm"),
+                                        Type = "system"
+                                    };
 
-                            Broadcast(joinMsg.Serialize());
-                            OnMessageReceived?.Invoke(joinMsg);
-                            continue;
+                                    Broadcast(joinMsg);
+                                    OnMessageReceived?.Invoke(joinMsg);
+                                    continue;
+                                }
+
+                                OnMessageReceived?.Invoke(msg);
+                                Broadcast(msg, client);
+                            }
                         }
-
-                        OnMessageReceived?.Invoke(msg);
-                        Broadcast(raw, client);
                     }
                 }
                 catch { break; }
@@ -92,9 +117,10 @@
             OnLog?.Invoke("Cliente desconectado");
         }
 
-        public void Broadcast(string raw, TcpClient except = null)
+        public void Broadcast(Message msgObj, TcpClient except = null)
         {
-            byte[] data = Encoding.UTF8.GetBytes(raw);
+            string serialized = msgObj.Serialize() + "<EOF>";
+            byte[] data = CryptoHelper.Encrypt(serialized, _secretKey);
             lock (_lock)
             {
                 foreach (var c in _clients)

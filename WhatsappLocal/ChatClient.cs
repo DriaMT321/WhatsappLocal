@@ -13,8 +13,12 @@
         public event Action<string> OnLog;
         public bool Connected => _client?.Connected ?? false;
 
-        public bool Connect(string ip, string username, int port = 9000)
+        public event Action<byte[]> OnRawData;
+        private string _secretKey;
+
+        public bool Connect(string ip, string username, string secretKey, int port)
         {
+            _secretKey = secretKey;
             try
             {
                 _client = new TcpClient();
@@ -52,20 +56,34 @@
                     int bytesRead = _stream.Read(buffer, 0, buffer.Length);
                     if (bytesRead == 0) break;
 
-                    string raw = Encoding.UTF8.GetString(buffer, 0, bytesRead);
-                    Message msg = Message.Deserialize(raw);
-                    if (msg != null)
-                        OnMessageReceived?.Invoke(msg);
+                    byte[] receivedData = new byte[bytesRead];
+                    Array.Copy(buffer, receivedData, bytesRead);
+
+                    OnRawData?.Invoke(receivedData);
+
+                    string raw = CryptoHelper.Decrypt(receivedData, _secretKey);
+                    if (!string.IsNullOrEmpty(raw))
+                    {
+                        string[] msgs = raw.Split(new[] { "<EOF>" }, StringSplitOptions.RemoveEmptyEntries);
+                        foreach (var m in msgs)
+                        {
+                            Message msg = Message.Deserialize(m);
+                            if (msg != null)
+                                OnMessageReceived?.Invoke(msg);
+                        }
+                    }
                 }
                 catch { break; }
             }
-            OnLog?.Invoke("Desconectado del servidor");
+            OnLog?.Invoke("Desconectado");
         }
 
         public void Send(Message msg)
         {
             if (!Connected) return;
-            byte[] data = Encoding.UTF8.GetBytes(msg.Serialize());
+            string serialized = msg.Serialize() + "<EOF>";
+            byte[] data = CryptoHelper.Encrypt(serialized, _secretKey);
+            OnRawData?.Invoke(data);
             _stream.Write(data, 0, data.Length);
         }
 
