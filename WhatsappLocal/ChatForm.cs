@@ -66,7 +66,7 @@
                 {
                     this.Invoke(new Action(() =>
                     {
-                        if (!this.IsDisposed)
+                        if (!this.IsDisposed && msg.Sender != _username)
                             AddBubble(msg, false);
                     }));
                 }
@@ -103,7 +103,7 @@
                 if (this.IsDisposed || !this.IsHandleCreated) return;
                 this.Invoke(new Action(() =>
                 {
-                    if (!this.IsDisposed)
+                    if (!this.IsDisposed && msg.Sender != _username)
                         AddBubble(msg, false);
                 }));
             };
@@ -147,7 +147,7 @@
             _server.OnMessageReceived += msg => {
                 if (this.IsDisposed || !this.IsHandleCreated) return;
                 this.Invoke(new Action(() => {
-                    if (!this.IsDisposed) AddBubble(msg, false);
+                    if (!this.IsDisposed && msg.Sender != _username) AddBubble(msg, false);
                 }));
             };
             if (!_server.Start(localPort, key))
@@ -163,9 +163,9 @@
                 if (this.IsDisposed || !this.IsHandleCreated) return;
                 this.Invoke(new Action(() =>
                 {
-                    if (!this.IsDisposed) AddBubble(msg, false);
+                    if (!this.IsDisposed && msg.Sender != _username) AddBubble(msg, false);
                 }));
-            }; 
+            };
             _client.OnLog += log => 
             {
                 if (this.IsDisposed || !this.IsHandleCreated) return;
@@ -220,7 +220,7 @@
                         if (this.IsDisposed || !this.IsHandleCreated) return;
                         this.Invoke(new Action(() =>
                         {
-                            if (!this.IsDisposed) AddBubble(m, false);
+                            if (!this.IsDisposed && m.Sender != _username) AddBubble(m, false);
                         }));
                     };
                     _client.OnLog += log => 
